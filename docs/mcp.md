@@ -21,9 +21,10 @@ Todas son opt-in. `bun run setup` crea `config/notify.json` (ignorado por git) a
 |---|---|---|
 | `file` | Añade una línea a `~/.agentic-job-hunter/notifications.log` | ninguna |
 | `osascript` | Notificación de macOS | ninguna |
+| `desktop` | Notificación de escritorio en Linux con `notify-send` (libnotify); sin `notify-send`, no hace nada | ninguna |
 | `slack` | POST a un webhook entrante | variable `JOBHUNTER_SLACK_WEBHOOK` |
 | `whatsapp` | POST a una pasarela HTTP que tú elijas | `JOBHUNTER_WHATSAPP_URL`, `_TOKEN` y `_TO` |
 
 Los valores secretos van en variables de entorno o en un `.env` local, nunca en `notify.json`. Sin `notify.json`, no se envía nada.
 
-Un aviso es la única forma de que el agente te pida aprobación fuera de la sesión: con `ask_before_send` conviene activar al menos `file` u `osascript`.
+Un aviso es la única forma de que el agente te pida aprobación fuera de la sesión: con `ask_before_send` conviene activar al menos `file`, `osascript` (macOS) o `desktop` (Linux).

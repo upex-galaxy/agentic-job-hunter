@@ -22,6 +22,7 @@ STARTUP_GRACE=900
 WORKING_SLEEP=0
 PAUSE_SLEEP=0
 CLOSE_WAIT=0
+RENDER_WAIT_SECONDS=0
 AGENT_CMD='true "{PROMPT}"'
 AGENT_PROCESS_PATTERN='jobhunter-test-agent-that-does-not-exist'
 `;
@@ -137,6 +138,14 @@ describe("wait-inbox.sh con bandeja simulada", () => {
     expect(watch()).toMatchObject({ verdict: "ERROR" });
   });
 
+  test("ERROR inmediato si hay filas pero ninguna se pudo leer", () => {
+    writeFileSync(join(dir, "inbox.json"), "unreadable");
+    expect(watch()).toEqual({
+      verdict: "ERROR",
+      reason: "selectores obsoletos: la bandeja tiene filas pero ninguna se pudo leer (ver docs/selectors.md)",
+    });
+  });
+
   test("ERROR inmediato si LinkedIn pide login", () => {
     writeFileSync(join(dir, "inbox.json"), "null");
     expect(watch()).toMatchObject({ verdict: "ERROR", reason: expect.stringContaining("login") });
@@ -208,48 +217,182 @@ describe("notify.sh", () => {
     expect(sh("notify.sh", ["borrador listo"], { JOBHUNTER_NOTIFY_CONFIG: join(dir, "notify.json") }).code).toBe(0);
     expect(readFileSync(log, "utf8")).toContain("borrador listo");
   });
+
+  // Nunca se llama al notify-send real: el falso va primero en PATH, o PATH no tiene ninguno.
+  test("canal desktop llama a notify-send con el nombre de la app y el mensaje", () => {
+    const bin = join(dir, "bin");
+    Bun.spawnSync(["mkdir", "-p", bin]);
+    const args = join(dir, "notify-send.args");
+    const fake = join(bin, "notify-send");
+    writeFileSync(fake, `#!/usr/bin/env bash\nprintf '%s\\n' "$@" > "${args}"\n`);
+    chmodSync(fake, 0o755);
+    writeFileSync(join(dir, "notify.json"), JSON.stringify({ enabled: ["desktop"], desktop: {} }));
+    const r = sh("notify.sh", ["hola"], {
+      JOBHUNTER_NOTIFY_CONFIG: join(dir, "notify.json"),
+      PATH: `${bin}:${process.env.PATH}`,
+    });
+    expect(r.code).toBe(0);
+    expect(readFileSync(args, "utf8").split("\n")).toEqual(["--app-name=Job Hunter", "Job Hunter", "hola", ""]);
+  });
+
+  test("canal desktop sin notify-send en PATH termina bien", () => {
+    // PATH mínimo con lo que usan notify.sh y lib/env.sh, sin notify-send.
+    const bin = join(dir, "minbin");
+    Bun.spawnSync(["mkdir", "-p", bin]);
+    for (const tool of ["jq", "dirname", "mkdir", "id", "env"]) {
+      const real = Bun.which(tool);
+      if (real) Bun.spawnSync(["ln", "-s", real, join(bin, tool)]);
+    }
+    writeFileSync(join(dir, "notify.json"), JSON.stringify({ enabled: ["desktop"], desktop: {} }));
+    const bash = Bun.which("bash")!;
+    const p = Bun.spawnSync([bash, join(scripts, "notify.sh"), "hola"], {
+      env: env({ JOBHUNTER_NOTIFY_CONFIG: join(dir, "notify.json"), PATH: bin }),
+      timeout: 20_000,
+    });
+    expect(Bun.spawnSync([bash, "-c", "command -v notify-send"], { env: { PATH: bin } }).exitCode).not.toBe(0);
+    expect(p.exitCode).toBe(0);
+    expect(p.stderr.toString()).toBe("");
+  });
 });
 
 describe("lectura real de la bandeja (playwright-cli simulado)", () => {
-  // Un playwright-cli falso guarda el JS que recibiría el navegador; se ejecuta contra un DOM mínimo.
-  function capturedJs() {
+  // Un playwright-cli falso guarda el JS que recibiría el navegador y responde al eval con evalOut, tal cual.
+  // El playwright-cli real imprime el string devuelto como literal JSON entre comillas.
+  // Con secondOut, la primera llamada a eval responde evalOut y las siguientes secondOut (contador en eval.n).
+  function runFakeCli(evalOut = "[]", secondOut?: string, renderWait = 0) {
     const bin = join(dir, "bin");
     Bun.spawnSync(["mkdir", "-p", bin]);
     const fake = join(bin, "playwright-cli");
-    writeFileSync(fake, `#!/usr/bin/env bash\nfor a in "$@"; do last="$a"; done\ncase "$*" in *" eval "*) printf '%s' "$last" > "${dir}/eval.js"; echo '[]';; esac\n`);
+    writeFileSync(join(dir, "eval.out"), evalOut);
+    writeFileSync(join(dir, "eval.out.2"), secondOut ?? evalOut);
+    writeFileSync(join(dir, "eval.n"), "0");
+    writeFileSync(fake, `#!/usr/bin/env bash\nfor a in "$@"; do last="$a"; done\ncase "$*" in *" eval "*) printf '%s' "$last" > "${dir}/eval.js"; n=$(( $(cat "${dir}/eval.n") + 1 )); echo "$n" > "${dir}/eval.n"; if [ "$n" -eq 1 ]; then cat "${dir}/eval.out"; else cat "${dir}/eval.out.2"; fi; echo;; esac\n`);
     chmodSync(fake, 0o755);
-    writeFileSync(join(dir, "schedule.conf"), FAST_SCHEDULE.replace("MAX_WAIT_SECONDS=30", "MAX_WAIT_SECONDS=0"));
+    writeFileSync(
+      join(dir, "schedule.conf"),
+      FAST_SCHEDULE.replace("MAX_WAIT_SECONDS=30", "MAX_WAIT_SECONDS=0").replace("RENDER_WAIT_SECONDS=0", `RENDER_WAIT_SECONDS=${renderWait}`),
+    );
     const e = env({ PATH: `${bin}:${process.env.PATH}` });
     delete (e as Record<string, string | undefined>).JOBHUNTER_FAKE_INBOX;
     const p = Bun.spawnSync(["bash", join(scripts, "wait-inbox.sh")], { env: e, timeout: 20_000 });
-    expect(p.stdout.toString()).toContain('"verdict":"LATIDO"');
+    return p.stdout.toString();
+  }
+  function capturedJs() {
+    expect(runFakeCli()).toContain('"verdict":"LATIDO"');
     return readFileSync(join(dir, "eval.js"), "utf8");
   }
 
-  function fakeDom(pathname: string) {
-    const sel = JSON.parse(readFileSync(join(root, "config/selectors.json"), "utf8"));
-    const li = (href: string, name: string, snippet: string, unread: boolean) => ({
-      querySelector: (q: string) =>
-        q === sel.thread_link ? { href } : q === sel.participant_name ? { innerText: name } : q === sel.message_snippet ? { innerText: ` ${snippet} ` } : q === sel.unread_badge && unread ? {} : null,
-    });
+  // DOM mínimo: cada nodo tiene atributos, hijos e innerText. Soporta los selectores que usa el lector:
+  // nombre de etiqueta, [attr], [attr=valor] y [attr*="valor"].
+  type FakeNode = { tag: string; attrs: Record<string, string>; children: FakeNode[]; innerText?: string };
+  const node = (tag: string, attrs: Record<string, string>, children: FakeNode[] = [], innerText?: string): FakeNode => ({ tag, attrs, children, innerText });
+  function matches(n: FakeNode, q: string) {
+    const m = q.match(/^\[([\w-]+)(?:(\*?=)["']?([^"'\]]*)["']?)?\]$/);
+    if (!m) return n.tag === q;
+    const v = n.attrs[m[1]];
+    if (v === undefined) return false;
+    if (!m[2]) return true;
+    return m[2] === "=" ? v === m[3] : v.includes(m[3]);
+  }
+  function wrap(n: FakeNode): any {
+    const all = (q: string): any[] => {
+      const found: any[] = [];
+      const walk = (c: FakeNode) => {
+        if (matches(c, q)) found.push(wrap(c));
+        c.children.forEach(walk);
+      };
+      n.children.forEach(walk);
+      return found;
+    };
     return {
-      location: { pathname },
-      document: {
-        querySelectorAll: (q: string) => (q === sel.conversation_item ? [li("https://www.linkedin.com/messaging/thread/1/", "Reclutadora", "hola", true)] : []),
-      },
+      innerText: n.innerText,
+      getAttribute: (a: string) => n.attrs[a] ?? null,
+      querySelectorAll: all,
+      querySelector: (q: string) => all(q)[0] ?? null,
     };
   }
 
+  // La clave real es base64 de un binario (protobuf) con el id del hilo entre bytes no ASCII.
+  const key = (bytes: string) => "messaging_participant_facepile_" + btoa(bytes);
+  const row = (k: string, name: string, date: string, snippet: string, extra: FakeNode[] = []) =>
+    node("div", { role: "listitem" }, [
+      node("div", { role: "button" }, [
+        node("div", { componentkey: k }),
+        node("p", {}, [], ` ${name} `),
+        node("p", {}, [], date),
+        node("p", {}, [], ` ${snippet} `),
+        ...extra,
+      ]),
+    ]);
+
+  const defaultRows = () => [
+    row(key("\x0a\x12\x01\xff2-QUJDREVG==\x1a\x00\xfe"), "Ana Prueba", "15:02", "hola, ¿te interesa?", [
+      node("span", { "aria-label": "Unread messages" }),
+    ]),
+    row(key("\x0a\x0c\x02\xfd2-WFla+/9==\x12\x00"), "Beto Ficticio", "ayer", "gracias", [node("span", { "aria-label": "Más opciones" })]),
+    // Burbuja de mensaje del hilo abierto: también es listitem, pero sin clave facepile.
+    node("div", { role: "listitem" }, [node("p", {}, [], "Mensaje del hilo abierto")]),
+    // Clave que decodifica sin un id de hilo: la fila se salta.
+    row(key("\x0a\x05\x01\xffsin-id\x00"), "Ceci Inventada", "lun", "no debe salir"),
+  ];
+  function fakeDom(pathname: string, rows: FakeNode[] = defaultRows()) {
+    return { location: { pathname }, document: wrap(node("body", {}, rows)) };
+  }
+  const evalIn = (js: string, dom: ReturnType<typeof fakeDom>) =>
+    new Function("location", "document", `return ${js}`)(dom.location, dom.document);
+
   test("el JS generado desde config/selectors.json extrae los hilos", () => {
     const js = capturedJs();
-    const { location, document } = fakeDom("/messaging/");
+    const { location, document } = fakeDom("/messaging/thread/new/");
     const out = new Function("location", "document", `return ${js}`)(location, document);
-    expect(JSON.parse(out)).toEqual([{ id: "https://www.linkedin.com/messaging/thread/1/", name: "Reclutadora", snippet: "hola", unread: true }]);
+    expect(JSON.parse(out)).toEqual([
+      { id: "https://www.linkedin.com/messaging/thread/2-QUJDREVG==/", name: "Ana Prueba", snippet: "hola, ¿te interesa?", unread: true },
+      { id: "https://www.linkedin.com/messaging/thread/2-WFla+/9==/", name: "Beto Ficticio", snippet: "gracias", unread: false },
+    ]);
   });
 
   test("el JS devuelve null en la pantalla de login", () => {
     const js = capturedJs();
     const { location, document } = fakeDom("/login");
     expect(new Function("location", "document", `return ${js}`)(location, document)).toBe("null");
+  });
+
+  test("el JS devuelve unreadable si hay filas pero ninguna trae la clave facepile", () => {
+    const js = capturedJs();
+    const sinClave = (name: string) =>
+      node("div", { role: "listitem" }, [node("div", { role: "button" }, [node("div", { componentkey: "otra_cosa" }), node("p", {}, [], name)])]);
+    expect(evalIn(js, fakeDom("/messaging/thread/new/", [sinClave("Dora Inventada"), sinClave("Elio Ficticio")]))).toBe("unreadable");
+  });
+
+  test("el JS devuelve [] con la bandeja vacía (sin filas)", () => {
+    const js = capturedJs();
+    expect(evalIn(js, fakeDom("/messaging/thread/new/", []))).toBe("[]");
+  });
+
+  test("decodifica la salida entre comillas de playwright-cli y emite MENSAJE", () => {
+    const hilo = { id: "https://www.linkedin.com/messaging/thread/2-QUJD/", name: "Ana Prueba", snippet: "hola", unread: true };
+    const out = runFakeCli(JSON.stringify(JSON.stringify([hilo])));
+    const line = out.trim().split("\n").find((l) => l.startsWith("VERDICT "));
+    expect(JSON.parse(line!.slice("VERDICT ".length))).toEqual({ verdict: "MENSAJE", ...hilo });
+  });
+
+  test("reintenta mientras la bandeja recién cargada devuelve [] y emite MENSAJE cuando aparecen las filas", () => {
+    const hilo = { id: "https://www.linkedin.com/messaging/thread/2-QUJD/", name: "Ana Prueba", snippet: "hola", unread: true };
+    const out = runFakeCli('"[]"', JSON.stringify(JSON.stringify([hilo])), 3);
+    const line = out.trim().split("\n").find((l) => l.startsWith("VERDICT "));
+    expect(JSON.parse(line!.slice("VERDICT ".length))).toEqual({ verdict: "MENSAJE", ...hilo });
+    expect(readFileSync(join(dir, "eval.n"), "utf8").trim()).toBe("2");
+  });
+
+  test("reintenta mientras la lista recién cargada devuelve unreadable y emite MENSAJE cuando aparecen las filas", () => {
+    const hilo = { id: "https://www.linkedin.com/messaging/thread/2-WFla/", name: "Iris Inventada", snippet: "buenas", unread: true };
+    const out = runFakeCli('"unreadable"', JSON.stringify(JSON.stringify([hilo])), 3);
+    const line = out.trim().split("\n").find((l) => l.startsWith("VERDICT "));
+    expect(JSON.parse(line!.slice("VERDICT ".length))).toEqual({ verdict: "MENSAJE", ...hilo });
+    expect(readFileSync(join(dir, "eval.n"), "utf8").trim()).toBe("2");
+  });
+
+  test("con la salida entre comillas \"null\" emite ERROR de login", () => {
+    expect(runFakeCli('"null"')).toContain("login vencido");
   });
 });

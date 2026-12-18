@@ -28,10 +28,12 @@ El dueño inicia sesión a mano y resuelve cualquier verificación. El agente nu
 ### Sesiones del agente
 
 ```bash
-playwright-cli -s=linkedin open https://www.linkedin.com/messaging/ --profile="$HOME/.agentic-job-hunter/playwright-profiles/linkedin"
+playwright-cli -s=linkedin open https://www.linkedin.com/messaging/thread/new/ --profile="$HOME/.agentic-job-hunter/playwright-profiles/linkedin"
 ```
 
 Si aparece la pantalla de login, la sesión venció: no intentes entrar. Avisa al dueño con `scripts/notify.sh` y para (veredicto `ERROR`).
+
+Para ver la bandeja usa siempre `/messaging/thread/new/`. `/messaging/` y `/messaging/?filter=unread` abren solas una conversación y la marcan como leída, aunque nadie la haya atendido.
 
 ## Comandos que usarás
 

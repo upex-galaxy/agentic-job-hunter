@@ -9,10 +9,10 @@
 | CLI `bun run jobs` | `tests/jobs.test.ts`: altas, etapas inválidas, notas, log, plantillas |
 | API del panel | `tests/jobs.test.ts`: `PATCH /stage` (válido, etapa inválida, id inexistente, JSON roto), `POST /notes`, 404 |
 | `bun run setup` | `tests/setup.test.ts` en modo `--yes`, con variables `JOBHUNTER_SETUP_*` y sin terminal, sobre una copia del repo y con `HOME` temporal. El modo interactivo se probó a mano con una pseudo terminal |
-| Vigilante `wait-inbox.sh` | `tests/scripts.test.ts` con `JOBHUNTER_FAKE_INBOX`: `MENSAJE`, `PENDIENTE`, `RELOJ`, `LATIDO`, `FIN_DEL_DIA`, `SESION_PERDIDA` y `ERROR` (lecturas fallidas, login, vigilante duplicado) |
-| JS de lectura de la bandeja | Un `playwright-cli` falso captura el JS generado desde `config/selectors.json`, que se ejecuta contra un DOM mínimo |
-| `launch.sh` y `close.sh` | `--dry-run`, fuera de horario, lanzamiento de un agente falso, guardia contra duplicados y cierre por PID. También con el entorno mínimo de launchd (`env -i`) |
-| Relojes, pendientes, `notify.sh` (canal `file`) | `tests/scripts.test.ts` |
+| Vigilante `wait-inbox.sh` | `tests/scripts.test.ts` con `JOBHUNTER_FAKE_INBOX`: `MENSAJE`, `PENDIENTE`, `RELOJ`, `LATIDO`, `FIN_DEL_DIA`, `SESION_PERDIDA` y `ERROR` (lecturas fallidas, login, vigilante duplicado). También en Linux con GNU `stat` |
+| JS de lectura de la bandeja | Un `playwright-cli` falso captura el JS generado desde `config/selectors.json`, que se ejecuta contra un DOM mínimo con la estructura de diciembre de 2026 (filas con `componentkey`, burbujas excluidas, filas sin id descartadas). En diciembre de 2026 se ejecutó `read_inbox` sobre la bandeja real, en Linux: 14 de 14 conversaciones con id único. Con una página real, `playwright-cli --raw eval` imprime el resultado entre comillas (literal JSON) y la lista tarda alrededor de un segundo en aparecer: el lector desarma las comillas y reintenta hasta `RENDER_WAIT_SECONDS`. Validado (`validated: true`) con una conversación sin leer: 14 filas y solo esa con `unread: true`. LinkedIn en español no se probó |
+| `launch.sh` y `close.sh` | `--dry-run`, fuera de horario, lanzamiento de un agente falso, guardia contra duplicados y cierre por PID. También con el entorno mínimo de launchd (`env -i`), y en Linux con el sistema en español (`ps` y `date` corren con `LC_ALL=C`) |
+| Relojes, pendientes, `notify.sh` (canales `file` y `desktop`) | `tests/scripts.test.ts`, `desktop` con un `notify-send` simulado. En diciembre de 2026 también con `notify-send` real en Linux, desde una sesión y con el entorno vacío de cron (`env -i`): las dos notificaciones aparecieron en pantalla |
 | `build_cv.py` | `tests/cv.test.ts` con el venv local: CV desde la plantilla vacía y desde `tests/fixtures/`, reabierto con python-docx; corte por `never_include` |
 | Plantillas launchd y cron | `scripts/scheduler/render.sh` y `plutil -lint` |
 | Primer uso (`bun run onboard`) | `tests/onboard.test.ts` sobre una copia sin configuración y un clon limpio con `HOME` temporal |
@@ -25,9 +25,7 @@
 
 ## Requiere login real de LinkedIn (sin verificar)
 
-- **Selectores de la bandeja** (`config/selectors.json`, `validated: false`). Son una suposición y LinkedIn cambia el HTML. Pasos en `docs/selectors.md`.
 - Login manual con `bun run setup` y el perfil persistente de `playwright-cli`.
-- La salida de `playwright-cli --raw eval` con una página real (se asume que imprime el texto sin comillas).
 - Leer un hilo, escribir y enviar un mensaje (skill `linkedin-browser`).
 - Leer y editar secciones del perfil, incluida la subida de foto y banner (skill `linkedin-profile`).
 - Detección de avisos de restricción y la pausa de 7 días con una página real.
@@ -42,4 +40,3 @@
 - `shellcheck`: no estaba instalado en la máquina de prueba.
 - Conversión a PDF con LibreOffice.
 - Canales `osascript`, `slack` y `whatsapp` de `notify.sh`, y la skill `interview-scheduling` con Google Calendar.
-- `launch.sh` en Linux (la fecha de inicio de procesos usa `date -d` como alternativa a la de macOS).

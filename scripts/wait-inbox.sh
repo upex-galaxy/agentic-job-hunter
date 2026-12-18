@@ -25,16 +25,37 @@ if [ "$(file_age "$ALIVE")" -le "$BEAT_GRACE" ]; then
   exit 0
 fi
 
-# Lee la bandeja: imprime un JSON [{id,name,snippet,unread}], o "null" si LinkedIn pide login, o falla.
+# Lee la bandeja: imprime un JSON [{id,name,snippet,unread}], "null" si LinkedIn pide login,
+# "unreadable" si hay filas pero ninguna se pudo leer, o falla.
 # Los selectores viven en config/selectors.json: LinkedIn cambia el HTML y hay que validarlos con login real.
 read_inbox() {
   if [ -n "${JOBHUNTER_FAKE_INBOX:-}" ]; then cat "$JOBHUNTER_FAKE_INBOX" 2>/dev/null; return; fi
   local sel url js
   sel=$(jq -c 'del(._comment)' "$SELECTORS" 2>/dev/null) || return 1
   url=$(jq -r '.inbox_url' <<<"$sel")
-  js="(()=>{const s=$sel;if(s.login_path_patterns.some(p=>location.pathname.startsWith(p)))return 'null';const t=(el,q)=>((el.querySelector(q)||{}).innerText||'').trim();return JSON.stringify([...document.querySelectorAll(s.conversation_item)].map(li=>({id:(li.querySelector(s.thread_link)||{}).href||'',name:t(li,s.participant_name),snippet:t(li,s.message_snippet),unread:!!li.querySelector(s.unread_badge)})))})()"
+  # Una fila de conversación es un conversation_item con un descendiente cuyo thread_key_attribute contiene
+  # thread_key_marker; los demás items son burbujas del hilo abierto. Lo que sigue al marcador es base64 de un
+  # binario que trae el id real del hilo (thread_id_pattern). Una fila sin id se salta: nunca se emite id vacío.
+  # Si hay items pero no se pudo leer ninguno, devuelve 'unreadable' en vez de una lista vacía engañosa.
+  js="(()=>{const s=$sel;if(s.login_path_patterns.some(p=>location.pathname.startsWith(p)))return 'null';const re=new RegExp(s.thread_id_pattern),ur=new RegExp(s.unread_label_pattern,'i'),k='['+s.thread_key_attribute+'*=\"'+s.thread_key_marker+'\"]',t=el=>((el&&el.innerText)||'').trim(),out=[];let skipped=0;for(const li of document.querySelectorAll(s.conversation_item)){const f=li.querySelector(k);if(!f){skipped++;continue}const a=f.getAttribute(s.thread_key_attribute)||'';let m=null;try{m=atob(a.slice(a.indexOf(s.thread_key_marker)+s.thread_key_marker.length)).match(re)}catch(e){}if(!m){skipped++;continue}const ps=[...li.querySelectorAll(s.text_block)];out.push({id:s.thread_url_prefix+m[0]+'/',name:t(ps[0]),snippet:t(ps[ps.length-1]),unread:[...li.querySelectorAll('[aria-label]')].some(e=>ur.test(e.getAttribute('aria-label')||''))})}return out.length===0&&skipped>0?'unreadable':JSON.stringify(out)})()"
   playwright-cli -s="$SESSION_NAME" goto "$url" >/dev/null 2>&1 || return 1
-  playwright-cli -s="$SESSION_NAME" --raw eval "$js" 2>/dev/null
+  local out res waited=0
+  # Las filas aparecen cerca de 1 s después del goto: mientras el resultado sea exactamente [] o unreadable (la lista
+  # todavía se está dibujando), se espera 1 s y se reintenta hasta RENDER_WAIT_SECONDS. Cualquier otro resultado
+  # vuelve en el acto; al agotar la espera se devuelve el último resultado tal cual (una bandeja vacía de verdad da
+  # [] y un unreadable persistente llega al bucle como ERROR).
+  while true; do
+    out=$(playwright-cli -s="$SESSION_NAME" --raw eval "$js" 2>/dev/null) || return 1
+    # playwright-cli imprime el string devuelto como literal JSON entre comillas ("[...]" o "null"): se decodifica
+    # una vez. Una salida sin comillas se deja como está.
+    case "$out" in
+      \"*) res=$(jq -r . <<<"$out") ;;
+      *) res=$out ;;
+    esac
+    { [ "$res" = "[]" ] || [ "$res" = "unreadable" ]; } && [ "$waited" -lt "$RENDER_WAIT_SECONDS" ] || break
+    sleep 1; waited=$(( waited + 1 ))
+  done
+  printf '%s\n' "$res"
 }
 
 # Espera, salvo que ya se haya cumplido el tope: entonces emite LATIDO para que el agente renueve el vigilante.
@@ -70,6 +91,8 @@ while true; do
   inbox=$(read_inbox) || inbox=""
   if [ "$inbox" = "null" ]; then
     verdict ERROR '{"reason":"login vencido: LinkedIn muestra la pantalla de login"}'
+  elif [ "$inbox" = "unreadable" ]; then
+    verdict ERROR '{"reason":"selectores obsoletos: la bandeja tiene filas pero ninguna se pudo leer (ver docs/selectors.md)"}'
   elif [ -n "$inbox" ] && jq -e 'type=="array"' >/dev/null 2>&1 <<<"$inbox"; then
     errs=0
     # Primer hilo no leído cuyo último mensaje (snippet) no se atendió ya.

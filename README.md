@@ -101,7 +101,7 @@ flowchart LR
   A -->|playwright-cli| LI
   A -->|bun run jobs| DB[(~/.agentic-job-hunter/jobs.db)]
   B[bun run board: Bun.serve + HTML] --> DB
-  A -->|notify.sh| N[Archivo, osascript, Slack o WhatsApp]
+  A -->|notify.sh| N[Archivo, osascript, notify-send, Slack o WhatsApp]
 ```
 
 El vigilante duerme sin gastar tokens y termina con un veredicto: `MENSAJE`, `PENDIENTE`, `RELOJ`, `LATIDO`, `FIN_DEL_DIA`, `SESION_PERDIDA` o `ERROR`. El agente lo atiende y lo relanza. `watcher.alive` evita lanzar duplicados.

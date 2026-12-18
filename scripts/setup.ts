@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { stateDir } from "../src/db";
 
 const AUTONOMY = ["ask_before_send", "reply_alone_ask_to_apply", "full_auto"] as const;
-const CHANNELS = ["file", "osascript", "slack", "whatsapp"];
+const CHANNELS = ["file", "osascript", "desktop", "slack", "whatsapp"];
 
 const HELP = `Uso: bun run setup [--yes] [opciones]
   --yes                 no pregunta nada; usa flags, variables JOBHUNTER_SETUP_* o valores por defecto
@@ -125,7 +125,7 @@ if (writePrefs) {
 }
 
 // 3. Notificaciones (todas opt-in)
-if (!yes) console.log("\n3) Notificaciones (opcional). Canales: file, osascript, slack, whatsapp");
+if (!yes) console.log(`\n3) Notificaciones (opcional). Canales: ${CHANNELS.join(", ")}`);
 const rawChans = list(ask("notify", "Canales a activar (vacío = ninguno)", "file"));
 const unknown = rawChans.filter((c) => c !== "none" && !CHANNELS.includes(c));
 if (unknown.length) fail(`canal desconocido: ${unknown.join(", ")}. Válidos: ${CHANNELS.join(", ")}`);
