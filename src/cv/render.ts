@@ -115,7 +115,8 @@ export function verifyPdf(path: string, doc?: Doc, never: string[] = []) {
     else {
       textChecked = true;
       // Sin espacios: el PDF parte líneas donde el JSON no las tiene.
-      const squash = (s: string) => norm(s).replace(/\s+/g, "");
+      // Sin guiones: pdftotext borra el guion de una palabra cortada al final de línea ("shift-\nright" → "shiftright").
+      const squash = (s: string) => norm(s).replace(/[\s\-\u2010]+/g, "");
       const text = squash(p.stdout.toString());
       if (doc) {
         const strings = docStrings(doc).filter((s) => !doc.sections.some((x) => x.title === s));
