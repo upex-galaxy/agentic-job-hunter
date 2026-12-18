@@ -23,9 +23,11 @@ log() { echo "$(date '+%F %T') [$MODE] $*" | tee -a "$INBOX_DIR/watchdog.log"; }
 if [ "$HOUR" -lt "$START_HOUR" ] || [ "$HOUR" -ge "$END_HOUR" ]; then log "fuera de horario"; exit 0; fi
 
 # Fecha de inicio (AAAA-MM-DD) de un proceso, en macOS y en Linux.
+# LC_ALL=C: con otro idioma, ps imprime la fecha traducida ("vie dic 18") y date no la entiende,
+# y un agente vivo se tomaba por zombi.
 started_on() {
-  local ls; ls=$(ps -o lstart= -p "$1" 2>/dev/null) || return 1
-  date -j -f "%a %b %e %T %Y" "$ls" +%F 2>/dev/null || date -d "$ls" +%F 2>/dev/null
+  local ls; ls=$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null) || return 1
+  LC_ALL=C date -j -f "%a %b %e %T %Y" "$ls" +%F 2>/dev/null || LC_ALL=C date -d "$ls" +%F 2>/dev/null
 }
 
 # Un proceso del agente "vivo" es uno iniciado hoy; los de otro día son zombis.
