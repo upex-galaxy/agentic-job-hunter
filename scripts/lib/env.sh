@@ -22,6 +22,13 @@ AGENT_CMD='claude "{PROMPT}"'; AGENT_PROCESS_PATTERN='claude'
 [ -f "${JOBHUNTER_SCHEDULE:-$ROOT/config/schedule.conf}" ] && source "${JOBHUNTER_SCHEDULE:-$ROOT/config/schedule.conf}"
 NOW() { date +%s; }
 HOUR_NOW() { echo "${JOBHUNTER_FAKE_HOUR:-$((10#$(date +%H)))}"; }
-file_age() { if [ -f "$1" ]; then echo $(( $(NOW) - $(stat -f %m "$1" 2>/dev/null || stat -c %Y "$1") )); else echo 999999; fi; }
+# Segundos desde la última modificación. GNU stat (Linux) primero: con "stat -f" GNU imprime
+# datos del sistema de ficheros por stdout en vez de fallar, y eso rompía la resta.
+file_age() {
+  local m
+  [ -f "$1" ] || { echo 999999; return; }
+  m=$(stat -c %Y "$1" 2>/dev/null) || m=$(stat -f %m "$1")
+  echo $(( $(NOW) - m ))
+}
 # Ejecuta un comando, o solo lo muestra con JOBHUNTER_DRY_RUN=1 / --dry-run.
 run() { if [ "$DRY_RUN" = 1 ]; then echo "dry-run: $*"; else "$@"; fi; }

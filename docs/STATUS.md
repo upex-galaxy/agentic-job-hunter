@@ -9,9 +9,9 @@
 | CLI `bun run jobs` | `tests/jobs.test.ts`: altas, etapas inválidas, notas, log, plantillas |
 | API del panel | `tests/jobs.test.ts`: `PATCH /stage` (válido, etapa inválida, id inexistente, JSON roto), `POST /notes`, 404 |
 | `bun run setup` | `tests/setup.test.ts` en modo `--yes`, con variables `JOBHUNTER_SETUP_*` y sin terminal, sobre una copia del repo y con `HOME` temporal. El modo interactivo se probó a mano con una pseudo terminal |
-| Vigilante `wait-inbox.sh` | `tests/scripts.test.ts` con `JOBHUNTER_FAKE_INBOX`: `MENSAJE`, `PENDIENTE`, `RELOJ`, `LATIDO`, `FIN_DEL_DIA`, `SESION_PERDIDA` y `ERROR` (lecturas fallidas, login, vigilante duplicado) |
+| Vigilante `wait-inbox.sh` | `tests/scripts.test.ts` con `JOBHUNTER_FAKE_INBOX`: `MENSAJE`, `PENDIENTE`, `RELOJ`, `LATIDO`, `FIN_DEL_DIA`, `SESION_PERDIDA` y `ERROR` (lecturas fallidas, login, vigilante duplicado). También en Linux con GNU `stat` |
 | JS de lectura de la bandeja | Un `playwright-cli` falso captura el JS generado desde `config/selectors.json`, que se ejecuta contra un DOM mínimo |
-| `launch.sh` y `close.sh` | `--dry-run`, fuera de horario, lanzamiento de un agente falso, guardia contra duplicados y cierre por PID. También con el entorno mínimo de launchd (`env -i`) |
+| `launch.sh` y `close.sh` | `--dry-run`, fuera de horario, lanzamiento de un agente falso, guardia contra duplicados y cierre por PID. También con el entorno mínimo de launchd (`env -i`), y en Linux con el sistema en español (`ps` y `date` corren con `LC_ALL=C`) |
 | Relojes, pendientes, `notify.sh` (canal `file`) | `tests/scripts.test.ts` |
 | `build_cv.py` | `tests/cv.test.ts` con el venv local: CV desde la plantilla vacía y desde `tests/fixtures/`, reabierto con python-docx; corte por `never_include` |
 | Plantillas launchd y cron | `scripts/scheduler/render.sh` y `plutil -lint` |
@@ -42,4 +42,3 @@
 - `shellcheck`: no estaba instalado en la máquina de prueba.
 - Conversión a PDF con LibreOffice.
 - Canales `osascript`, `slack` y `whatsapp` de `notify.sh`, y la skill `interview-scheduling` con Google Calendar.
-- `launch.sh` en Linux (la fecha de inicio de procesos usa `date -d` como alternativa a la de macOS).
